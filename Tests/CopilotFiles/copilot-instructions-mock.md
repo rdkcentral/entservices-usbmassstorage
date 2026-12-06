@@ -50,12 +50,9 @@ Before generating mocks, complete this verification checklist:
         - **CRITICAL - Two-Level Dependency Analysis**:
             1. **Level 1: Direct API calls** - Identify the interface/manager being called
             2. **Level 2: Returned object usage** - When APIs return objects, trace what methods are called ON those objects
-        - **Common Return-Object Patterns with Concrete Examples**:
-            - **Getter Pattern**: `Api::getHandle(...)` writes a handle that is passed to `Api::getState(handle, ...)`; mock both API calls and their output values
-            - **List/Collection Pattern**: `Api::getItems(...)` fills a collection whose elements are then used; mock the API call and provide representative items
-            - **Factory Pattern**: `Factory.create()` → returns `Product` → `product.operation()` is called
-            - **Constructor Pattern**: `Connection(params)` → creates `Connection` object → `connection.open()` / `connection.sendTo()` is called
-        - **BOTH the getter interface AND the returned object types must be mocked**
+        - **Returned-object call chain (schematic)**: if `Manager::getConnection()` returns a connection and production then calls `connection.open()`, configure the manager mock to return a `ConnectionImplMock` and set expectations on that connection mock too. Mocking only the getter does not mock calls on its result.
+        - **List/Collection Pattern**: when an API fills a collection whose elements are later used, provide representative items and mock every method called on those items.
+        - **Related types**: `HdmiCecMock.h` groups the CEC library and related helper mocks, including `LibCCECImplMock` and `ConnectionImplMock`; trace the actual call chain to determine which mocks need expectations.
     - **Exclude from mocking**:
         - Thunder framework headers (interfaces/*, com/*, core/*, plugins/*)
         - Standard C/C++ library headers (iostream, string, vector, etc.)
@@ -139,11 +136,7 @@ Understanding when to group multiple mock classes in one file:
 
 **Pattern 1: Main Class + Event Interfaces**
 - When a main class has `Register()` methods for event listeners, include ALL related event interface mocks in the same file
-- Example: `ManagerMock.h` contains:
-  - `ManagerImplMock` (main interface)
-  - `IManagerEventsImplMock` (because Host has `Register(IManagerEvents*)`)
-  - `IManagerEventsImplMock` (because Host has `Register(IManagerEvents*)`)
-  - `IManagerEventsImplMock`, `IManagerEventsImplMock`, etc. (all event interfaces Manager can register)
+- Example: `ManagerMock.h` contains `ManagerImplMock` and one mock for each distinct event interface registered by the manager. Include each related event interface once.
 
 **Pattern 2: Related Helper Classes**
 - Multiple classes from the same wrapper file that work together
@@ -269,7 +262,7 @@ target_link_libraries(${PLUGIN_IMPLEMENTATION}
 - **Verify two-level dependency coverage** (see "Execution Path Tracing" section for detailed examples):
   - For each external API call, verify the API interface mock exists
   - **For each returned object type, verify the object type mock exists**
-  - Example: If code calls `object.getResult()`, verify mocks exist for BOTH: `ReturnedObjectMock` AND `RelatedObjectMock`
+  - Example: `Factory::create()` returns a `Product` mock whose `operation()` obtains a `Result` from a `RelatedObject`. Expect calls on the `ProductImplMock` and `RelatedObjectImplMock`, and return the required `Result` value. This identifies every mock type from the production call chain.
 - **Verify grouping**: If main class has `Register()` methods for events, ensure ALL event interface mocks are in the same file
 - Verify all mock methods have correct signatures matching the original interface (return types, parameters, const qualifiers)
 - Ensure proper const-correctness and override specifications
