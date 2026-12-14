@@ -95,7 +95,7 @@ namespace WPEFramework
 
             // Register for notifications
             _usbMassStorage->Register(&_usbStoragesNotification);
-            // Invoking Plugin API register to wpeframework
+            // Invoking Plugin API register to wpe framework
             Exchange::JUSBMassStorage::Register(*this, _usbMassStorage);
         }
         else
