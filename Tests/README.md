@@ -13,6 +13,15 @@ c/ Build entservices-testframework => To create L1/L2  executable by linking the
 ```
 This ensures everything in-tact in repo level across multiple related plugins when there is a new change comes in.
 
+The [L2 workflow](../.github/workflows/L2-tests.yml) uses entservices-testframework 2.1.9.
+This tag no longer provides `Tests/mocks/devicesettings.h`; do not force-include
+that legacy header. The USB tests do not use its device-settings API, and the
+testframework includes its required device-settings HAL mocks through `L2TestsMock.h`.
+The workflow also applies an [AddRef compatibility patch](../.github/patches/testframework-2.1.9-thunder-r4-addref.patch):
+testframework 2.1.9 declares `ServiceMock::AddRef()` with a `uint32_t` return,
+but the pinned Thunder R4.4.1 interface requires `void`. Recheck this patch when
+changing either dependency version.
+
 ##### Steps to run L1, L2, L2-OOP test locally #####
 ```
 1. checkout the entservices-<repo-name> to your working directory in your build machine.
