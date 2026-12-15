@@ -113,11 +113,6 @@ jobs:
           path: entservices-testframework
           ref: 2.1.9
 
-      - name: Apply testframework Thunder R4 compatibility patch
-        run: >
-          git -C "$GITHUB_WORKSPACE/entservices-testframework" apply
-          "$GITHUB_WORKSPACE/entservices-usbmassstorage/.github/patches/testframework-2.1.9-thunder-r4-addref.patch"
-
       - name: Checkout googletest
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/checkout@v3
