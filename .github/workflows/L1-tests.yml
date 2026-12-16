@@ -555,6 +555,10 @@ jobs:
           &&
           cmake --install build/entservices-testframework
 
+      - name: Debug disks before the setup files
+        run: |
+          echo "runner: $RUNNER_NAME"; cat /proc/partitions; lsblk
+          
       - name: Set up files
         run: >
           sudo mkdir -p -m 777
@@ -641,6 +645,10 @@ jobs:
           ls -l /dev/disk/by-id/usb-Generic_Flash_Disk_B32FD507-0
           &&
           ls -l /dev/disk/by-id/usb-JetFlash_Transcend_16GB_UEUIRCXT-0
+
+      - name: Debug disks after the files setup
+        run: |
+          echo "runner: $RUNNER_NAME"; cat /proc/partitions; lsblk
 
       - name: Run unit tests without valgrind
         run: >
