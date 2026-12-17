@@ -266,12 +266,12 @@ jobs:
             echo "✅ All test suites passed"
           fi
 
-      # ── Step 2: Email the report (scheduled runs and manual runs only) ──
+      # ── Step 2: Email the report (scheduled runs,push and manual runs only) ──
       - name: Verify email configuration
         if: >-
           !cancelled() &&
           (steps.collect.outcome == 'success' || steps.collect.outcome == 'failure') &&
-          (github.event_name == 'schedule' ||
+          (github.event_name == 'schedule' || github.event_name == 'push' ||
           (github.event_name == 'workflow_dispatch' && inputs.send_email))
         env:
           SMTP_SERVER: ${{ secrets.SMTP_SERVER }}
@@ -290,7 +290,7 @@ jobs:
         if: >-
           !cancelled() &&
           (steps.collect.outcome == 'success' || steps.collect.outcome == 'failure') &&
-          (github.event_name == 'schedule' || github.event_name == 'push' ||
+          (github.event_name == 'schedule' ||
           (github.event_name == 'workflow_dispatch' && inputs.send_email))
         uses: dawidd6/action-send-mail@v6
         with:
