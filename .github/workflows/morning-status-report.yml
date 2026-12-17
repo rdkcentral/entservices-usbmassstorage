@@ -103,6 +103,20 @@ jobs:
           OVERALL_STATUS="success"
           FAILURE_REPORT="/tmp/failure_report_$$.md"  # accumulates per-repo failure details for the summary
 
+          # Runs on every exit (even if the script crashes) so the email step always has a report and an overall result.
+          # Each step has its own summary file, so a copy of it is exactly this report.
+          finalize() {
+            local RC=$?
+            if [[ $RC -ne 0 ]]; then
+              OVERALL_STATUS="failure"
+              echo ""                                                             >> $GITHUB_STEP_SUMMARY
+              echo "**Overall: ❌ Report collection failed (exit code $RC) — results above may be incomplete**" >> $GITHUB_STEP_SUMMARY
+            fi
+            cp "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/status_report.md"
+            echo "overall=$OVERALL_STATUS" >> "$GITHUB_OUTPUT"
+          }
+          trap finalize EXIT
+          
           # Write Summary header directly — no passing through outputs
           echo "## L1/L2 Test Status Report — $(date -u +'%Y-%m-%d %H:%M UTC')" >> $GITHUB_STEP_SUMMARY
           echo ""                                                                 >> $GITHUB_STEP_SUMMARY
@@ -252,14 +266,11 @@ jobs:
             echo "✅ All test suites passed"
           fi
 
-          # Each step has its own summary file, so a copy of it is exactly this report (reused as the email body)
-          cp "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/status_report.md"
-          echo "overall=$OVERALL_STATUS" >> "$GITHUB_OUTPUT"
-
       # ── Step 2: Email the report (scheduled runs and manual runs only) ──
       - name: Verify email configuration
         if: >-
-          steps.collect.outcome == 'success' &&
+          !cancelled() &&
+          (steps.collect.outcome == 'success' || steps.collect.outcome == 'failure') &&
           (github.event_name == 'schedule' ||
           (github.event_name == 'workflow_dispatch' && inputs.send_email))
         env:
@@ -277,7 +288,8 @@ jobs:
 
       - name: Email status report
         if: >-
-          steps.collect.outcome == 'success' &&
+          !cancelled() &&
+          (steps.collect.outcome == 'success' || steps.collect.outcome == 'failure') &&
           (github.event_name == 'schedule' ||
           (github.event_name == 'workflow_dispatch' && inputs.send_email))
         uses: dawidd6/action-send-mail@v6
