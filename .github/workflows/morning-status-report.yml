@@ -447,4 +447,3 @@ jobs:
           subject: "${{ steps.collect.outputs.overall == 'success' && '✅' || '❌' }} Morning L1/L2 Status Report — ${{ github.run_started_at }}"
           body: file://${{ runner.temp }}/status_report.md
           html_body: file://${{ runner.temp }}/status_report.html
-
