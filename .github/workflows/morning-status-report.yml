@@ -15,17 +15,17 @@ on:
     branches:
       - Dummy_develop  # only PRs targeting Dummy_develop branch
   schedule:
-    - cron: '*/10 * * * *'   # every 10 min for testing → change to '30 3 * * *' (09:00 AM IST, cron is UTC) for daily
+    # GitHub cron is UTC: 13:45 UTC = 07:15 PM IST, every day
+    - cron: '45 13 * * *'
 
 jobs:
   l1-l2-status:
     runs-on: ubuntu-latest
     permissions:
       actions: read
-      issues: write 
+      contents: write   # needed to comment on the commit (this is what triggers GitHub's notification email)
 
     env:
-      HAS_SMTP: ${{ secrets.SMTP_SERVER != '' }}
       REPOS: |
         rdkcentral/entservices-usbmassstorage
         rdkcentral/entservices-usbdevice
@@ -119,7 +119,7 @@ jobs:
           }
           trap finalize EXIT
 
-          # Structured copies of the results (JSON lines) used to render the HTML email
+          # Structured copies of the results (JSON lines) used to render the HTML report
           ROWS_FILE="$RUNNER_TEMP/report_rows.jsonl"
           FAILURES_FILE="$RUNNER_TEMP/report_failures.jsonl"
           : > "$ROWS_FILE"
@@ -130,7 +130,7 @@ jobs:
               --arg note "$6" --arg date "$7" --arg url "$8" --arg sha "$9" \
               '{repo:$repo,l1:$l1,l2:$l2,cov:$cov,state:$state,note:$note,date:$date,url:$url,sha:$sha}' >> "$ROWS_FILE"
           }
-          
+
           # Write Summary header directly — no passing through outputs
           echo "## L1/L2 Test Status Report — $(date -u +'%Y-%m-%d %H:%M UTC')" >> $GITHUB_STEP_SUMMARY
           echo ""                                                                 >> $GITHUB_STEP_SUMMARY
@@ -257,7 +257,7 @@ jobs:
               FAILED_INLINE=$(echo "$ALL_JOBS" | jq -r '
                 .jobs[] | select(.conclusion != "success" and .conclusion != null) |
                 .name + " (" + .conclusion + ")"' 2>/dev/null | head -3 | tr '\n' ' | ')
-               # '—' not '|': a pipe here would add an extra cell and misalign the table row
+              # '—' not '|': a pipe here would add an extra cell and misalign the table row
               STATUS_CELL="❌ Not passed: $FAILED_INLINE — [$SHORT_SHA](https://github.com/$REPO/commit/$HEAD_SHA)"
               ROW_STATE="failed"
               ROW_NOTE="${FAILED_INLINE:-Not passed}"
@@ -295,8 +295,9 @@ jobs:
             echo "✅ All test suites passed"
           fi
 
-      # ── Step 2: Notify. GitHub emails everyone watching / @mentioned on the tracking issue ──
-      - name: Post report to tracking issue
+      # ── Step 2: Notify through GitHub itself (no SMTP, no issue) ──────────────
+      # A commit comment on the triggering commit is emailed by GitHub to the commit author and anyone @mentioned.
+      - name: Send report as GitHub notification
         if: >-
           !cancelled() &&
           (steps.collect.outcome == 'success' || steps.collect.outcome == 'failure') &&
@@ -306,69 +307,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           OVERALL: ${{ steps.collect.outputs.overall }}
-          # Repository variable (not secret), e.g. "@user1 @user2 @rdkcentral/my-team"
+          # Repository variable (not secret), e.g. "@user1 @user2"
           MENTIONS: ${{ vars.REPORT_MENTIONS }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          TITLE="Daily L1/L2 Status Report"
-
-          # Reuse the one open tracking issue; create it on the first run
-          ISSUE=$(gh issue list --state open --search "\"$TITLE\" in:title" --json number,title \
-            --jq "[.[] | select(.title == \"$TITLE\")][0].number // empty")
-          if [[ -z "$ISSUE" ]]; then
-            URL=$(gh issue create --title "$TITLE" \
-              --body "The morning status workflow posts each L1/L2 report here as a comment. Subscribe to this issue (or be @mentioned) to receive each report by email.")
-            ISSUE="${URL##*/}"
-          fi
-
-          if [[ "$OVERALL" == "success" ]]; then
-            HEADLINE="✅ All test suites passed"
-          else
-            HEADLINE="❌ One or more test suites FAILED"
-          fi
-
-          {
-            echo "# $HEADLINE"
-            [[ -n "$MENTIONS" ]] && echo "cc $MENTIONS"
-            echo ""
-            cat "$RUNNER_TEMP/status_report.md"
-            echo ""
-            echo "[View workflow run]($RUN_URL)"
-          } | head -c 60000 > "$RUNNER_TEMP/issue_comment.md"   # GitHub rejects comments over 65536 chars
-
-          gh issue comment "$ISSUE" --body-file "$RUNNER_TEMP/issue_comment.md"
-          echo "Posted report to issue #$ISSUE"
-
-      # ── Step 3: Optional SMTP email (only when SMTP secrets are configured) ──
-      - name: Verify email configuration
-        if: >-
-          !cancelled() && env.HAS_SMTP == 'true' &&
-          (steps.collect.outcome == 'success' || steps.collect.outcome == 'failure') &&
-          (github.event_name == 'schedule' || github.event_name == 'push' ||
-          (github.event_name == 'workflow_dispatch' && inputs.send_email))
-        env:
-          SMTP_SERVER: ${{ secrets.SMTP_SERVER }}
-          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
-          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
-          EMAIL_TO: ${{ secrets.EMAIL_TO }}
-        run: |
-          for V in SMTP_SERVER SMTP_USERNAME SMTP_PASSWORD EMAIL_TO; do
-            if [[ -z "${!V}" ]]; then
-              echo "::error::Repository secret $V is not set — cannot send the status email."
-              exit 1
-            fi
-          done
-
-      - name: Build HTML email report
-        if: >-
-          !cancelled() && env.HAS_SMTP == 'true' &&
-          (steps.collect.outcome == 'success' || steps.collect.outcome == 'failure') &&
-          (github.event_name == 'schedule' || github.event_name == 'push' ||
-          (github.event_name == 'workflow_dispatch' && inputs.send_email))
-        env:
-          OVERALL: ${{ steps.collect.outputs.overall }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          EVENT: ${{ github.event_name }}
+          TARGET_SHA: ${{ github.sha }}
         run: |
           python3 - <<'PY'
           import html, json, os, re
@@ -376,6 +318,7 @@ jobs:
 
           tmp = os.environ["RUNNER_TEMP"]
           esc = html.escape
+          MAX_CHARS = 60000   # GitHub rejects comments over 65536 chars
 
           def load(name):
               path = os.path.join(tmp, name)
@@ -384,17 +327,14 @@ jobs:
               with open(path, encoding="utf-8") as f:
                   return [json.loads(line) for line in f if line.strip()]
 
-          def badge(value):
+          def status(value):
               if value == "success":
-                  color, text = "#1a7f37", "Passed"
-              elif value in ("", "N/A", None):
-                  color, text = "#6e7781", "N/A"
-              elif value == "no data":
-                  color, text = "#9a6700", "No data"
-              else:
-                  color, text = "#cf222e", ("Failed" if value == "failure" else value.replace("_", " ").title())
-              return (f'<span style="display:inline-block;padding:2px 8px;border-radius:10px;'
-                      f'background:{color};color:#fff;font-size:12px;white-space:nowrap">{esc(text)}</span>')
+                  return "✅ Passed"
+              if value in ("", "N/A", None):
+                  return "N/A"
+              if value == "no data":
+                  return "⚠️ No data"
+              return "❌ " + ("Failed" if value == "failure" else value.replace("_", " ").title())
 
           def fmt_date(value):
               try:
@@ -403,93 +343,64 @@ jobs:
                   return "—"
 
           def repo_link(repo):
-              return f'<a href="https://github.com/{esc(repo)}" style="color:#0969da;text-decoration:none">{esc(repo)}</a>' if "/" in repo else esc(repo)
+              return f'<a href="https://github.com/{esc(repo)}">{esc(repo)}</a>' if "/" in repo else esc(repo)
 
           rows = load("report_rows.jsonl")
           fails = load("report_failures.jsonl")
           overall_ok = os.environ.get("OVERALL") == "success"
+          mentions = os.environ.get("MENTIONS", "").strip()
 
           # Failures first, then repos without data, then passing repos; original order kept within each group
           rank = {"failed": 0, "missing": 1, "passed": 2}
           rows.sort(key=lambda r: rank.get(r["state"], 3))
           count = lambda state: sum(1 for r in rows if r["state"] == state)
 
-          th = 'style="padding:8px 10px;text-align:left;background:#f6f8fa;border-bottom:2px solid #d0d7de;font-size:12px;color:#57606a;white-space:nowrap"'
-          td = 'style="padding:8px 10px;border-bottom:1px solid #d8dee4;font-size:13px;vertical-align:top"'
-          row_bg = {"failed": "#fff5f5", "missing": "#fffbea", "passed": "#ffffff"}
-
           body_rows = []
           for r in rows:
-              link = f'<a href="{esc(r["url"])}" style="color:#0969da">View</a>' if r["url"] else "—"
-              sha = f' (<a href="https://github.com/{esc(r["repo"])}/commit/{esc(r["sha"])}" style="color:#0969da">{esc(r["sha"][:7])}</a>)' if r["sha"] and "/" in r["repo"] and r["state"] == "failed" else ""
+              icon = {"failed": "❌", "missing": "⚠️", "passed": "✅"}.get(r["state"], "")
+              commit = (f' (<a href="https://github.com/{esc(r["repo"])}/commit/{esc(r["sha"])}">{esc(r["sha"][:7])}</a>)'
+                        if r["state"] == "failed" and r["sha"] and "/" in r["repo"] else "")
+              link = f'<a href="{esc(r["url"])}">View</a>' if r["url"] else "—"
               body_rows.append(
-                  f'<tr style="background:{row_bg.get(r["state"], "#ffffff")}">'
-                  f'<td {td}>{repo_link(r["repo"])}</td>'
-                  f'<td {td}>{badge(r["l1"])}</td><td {td}>{badge(r["l2"])}</td><td {td}>{badge(r["cov"])}</td>'
-                  f'<td {td}>{esc(r["note"].strip())}{sha}</td>'
-                  f'<td {td} nowrap>{fmt_date(r["date"])}</td><td {td}>{link}</td></tr>')
+                  f'<tr><td>{repo_link(r["repo"])}</td><td>{status(r["l1"])}</td><td>{status(r["l2"])}</td>'
+                  f'<td>{status(r["cov"])}</td><td>{icon} {esc(r["note"].strip())}{commit}</td>'
+                  f'<td>{fmt_date(r["date"])}</td><td>{link}</td></tr>')
           if not body_rows:
-              body_rows.append(f'<tr><td {td} colspan="7">No results were collected.</td></tr>')
+              body_rows.append('<tr><td colspan="7">No results were collected.</td></tr>')
 
-          failure_blocks = []
+          headline = "✅ All test suites passed" if overall_ok else "❌ One or more test suites FAILED"
+          now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+          parts = [f'<h2>{headline}</h2>']
+          if mentions:
+              parts.append(f'<p>cc {esc(mentions)}</p>')
+          parts.append(f'<p>L1/L2 Test Status Report &middot; generated {now} &middot; '
+                       f'<a href="{esc(os.environ["RUN_URL"])}">workflow run</a></p>')
+          parts.append(f'<p><b>Repositories:</b> {len(rows)} &nbsp;|&nbsp; ✅ Passed: {count("passed")} '
+                       f'&nbsp;|&nbsp; ❌ Failed: {count("failed")} &nbsp;|&nbsp; ⚠️ No data: {count("missing")}</p>')
+          parts.append('<table>\n<thead><tr><th>Repository</th><th>L1</th><th>L2</th><th>Coverity</th>'
+                       '<th>Status</th><th>Last run</th><th>Link</th></tr></thead>\n<tbody>\n'
+                       + "\n".join(body_rows) + '\n</tbody>\n</table>')
+
+          if fails:
+              parts.append('<h3>Failure details</h3>')
           for f in fails:
               m = re.match(r"\[(.*?)\]\((.*?)\)\s*(.*)", f["pr"], re.S)
-              pr = (f'<a href="{esc(m.group(2))}" style="color:#0969da">{esc(m.group(1))}</a> {esc(m.group(3))}' if m else esc(f["pr"]))
-              sha = f["sha"]
-              failure_blocks.append(
-                  f'<div style="margin:0 0 18px 0"><div style="font-size:14px;font-weight:600;margin-bottom:6px">{repo_link(f["repo"])}</div>'
-                  f'<div style="font-size:13px;line-height:1.6">Failing commit: '
-                  f'<a href="https://github.com/{esc(f["repo"])}/commit/{esc(sha)}" style="color:#0969da">{esc(sha[:7])}</a><br>'
-                  f'Associated PR: {pr}<br>Commits since last passing run:</div>'
-                  f'<pre style="margin:6px 0 0 0;padding:10px;background:#f6f8fa;border:1px solid #d0d7de;border-radius:6px;'
-                  f'font-size:12px;white-space:pre-wrap">{esc(f["commits"])}</pre></div>')
+              pr = (f'<a href="{esc(m.group(2))}">{esc(m.group(1))}</a> {esc(m.group(3))}' if m else esc(f["pr"]))
+              block = (f'<details><summary><b>{esc(f["repo"])}</b></summary>\n'
+                       f'<p>Failing commit: <a href="https://github.com/{esc(f["repo"])}/commit/{esc(f["sha"])}">{esc(f["sha"][:7])}</a>'
+                       f'<br>Associated PR: {pr}<br>Commits since last passing run:</p>\n'
+                       f'<pre>{esc(f["commits"])}</pre>\n</details>')
+              if sum(len(p) for p in parts) + len(block) > MAX_CHARS:
+                  parts.append('<p><i>More failure details omitted — see the workflow run.</i></p>')
+                  break
+              parts.append(block)
 
-          def tile(label, value, color):
-              return (f'<td style="padding:10px 16px;border:1px solid #d0d7de;border-radius:6px;text-align:center">'
-                      f'<div style="font-size:22px;font-weight:700;color:{color}">{value}</div>'
-                      f'<div style="font-size:12px;color:#57606a">{label}</div></td><td width="8"></td>')
+          parts.append(f'<p><sub>Results come from the latest completed <code>tests-trigger.yml</code> (L1/L2) and '
+                       f'<code>native_full_build.yml</code> (Coverity) runs on <code>develop</code> of each repository.</sub></p>')
 
-          banner_bg, banner_text = (("#dafbe1", "✅ All test suites passed") if overall_ok
-                                    else ("#ffebe9", "❌ One or more test suites FAILED"))
-          now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-
-          doc = f"""<!DOCTYPE html>
-          <html><body style="margin:0;padding:16px;background:#ffffff;font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;color:#1f2328">
-          <div style="max-width:1000px">
-          <h2 style="margin:0 0 4px 0">L1/L2 Test Status Report</h2>
-          <div style="font-size:13px;color:#57606a;margin-bottom:14px">Generated {now} &middot; trigger: {esc(os.environ.get("EVENT", ""))} &middot; <a href="{esc(os.environ["RUN_URL"])}" style="color:#0969da">workflow run</a></div>
-          <div style="padding:10px 14px;border-radius:6px;background:{banner_bg};font-size:15px;font-weight:600;margin-bottom:14px">{banner_text}</div>
-          <table cellspacing="0" cellpadding="0" style="margin-bottom:18px"><tr>
-          {tile("Repositories", len(rows), "#1f2328")}{tile("Passed", count("passed"), "#1a7f37")}{tile("Failed", count("failed"), "#cf222e")}{tile("No data", count("missing"), "#9a6700")}
-          </tr></table>
-          <h3 style="margin:0 0 8px 0">Repository status</h3>
-          <table cellspacing="0" cellpadding="0" style="width:100%;border:1px solid #d0d7de;border-collapse:collapse">
-          <tr><th {th}>Repository</th><th {th}>L1</th><th {th}>L2</th><th {th}>Coverity</th><th {th}>Status</th><th {th}>Last run</th><th {th}>Link</th></tr>
-          {"".join(body_rows)}
-          </table>
-          {"<h3 style='margin:24px 0 10px 0'>Failure details</h3>" + "".join(failure_blocks) if failure_blocks else ""}
-          <div style="margin-top:20px;font-size:12px;color:#6e7781">Results are taken from the latest completed <code>tests-trigger.yml</code> (L1/L2) and <code>native_full_build.yml</code> (Coverity) runs on <code>develop</code> of each repository.</div>
-          </div></body></html>"""
-
-          with open(os.path.join(tmp, "status_report.html"), "w", encoding="utf-8") as out:
-              out.write(doc)
+          with open(os.path.join(tmp, "notification.html"), "w", encoding="utf-8") as out:
+              out.write("\n".join(parts) + "\n")
           PY
 
-      - name: Email status report
-        if: >-
-          !cancelled() && env.HAS_SMTP == 'true' &&
-          (steps.collect.outcome == 'success' || steps.collect.outcome == 'failure') &&
-          (github.event_name == 'schedule' || github.event_name == 'push' ||
-          (github.event_name == 'workflow_dispatch' && inputs.send_email))
-        uses: dawidd6/action-send-mail@v6
-        with:
-          server_address: ${{ secrets.SMTP_SERVER }}
-          server_port: ${{ secrets.SMTP_PORT || '587' }}
-          secure: ${{ secrets.SMTP_PORT == '465' }}
-          username: ${{ secrets.SMTP_USERNAME }}
-          password: ${{ secrets.SMTP_PASSWORD }}
-          from: ${{ secrets.EMAIL_FROM || secrets.SMTP_USERNAME }}
-          to: ${{ secrets.EMAIL_TO }}
-          subject: "${{ steps.collect.outputs.overall == 'success' && '✅' || '❌' }} Morning L1/L2 Status Report — ${{ github.run_started_at }}"
-          body: file://${{ runner.temp }}/status_report.md
-          html_body: file://${{ runner.temp }}/status_report.html
+          gh api "repos/$GH_REPO/commits/$TARGET_SHA/comments" -F body=@"$RUNNER_TEMP/notification.html" --silent
+          echo "Posted HTML report as a comment on commit ${TARGET_SHA:0:7}"
