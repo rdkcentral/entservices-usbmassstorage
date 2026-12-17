@@ -15,8 +15,8 @@ on:
     branches:
       - Dummy_develop  # only PRs targeting Dummy_develop branch
   schedule:
-    # GitHub cron is UTC: 13:45 UTC = 07:15 PM IST, every day
-    - cron: '45 13 * * *'
+    # GitHub cron is UTC: 13:45 UTC = 07:25 PM IST, every day
+    - cron: '55 13 * * *'
 
 jobs:
   l1-l2-status:
@@ -301,7 +301,7 @@ jobs:
         if: >-
           !cancelled() &&
           (steps.collect.outcome == 'success' || steps.collect.outcome == 'failure') &&
-          (github.event_name == 'schedule' || github.event_name == 'push' ||
+          (github.event_name == 'schedule' ||
           (github.event_name == 'workflow_dispatch' && inputs.send_email))
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
