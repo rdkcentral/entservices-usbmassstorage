@@ -22,8 +22,10 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       actions: read
+      issues: write 
 
     env:
+      HAS_SMTP: ${{ secrets.SMTP_SERVER != '' }}
       REPOS: |
         rdkcentral/entservices-usbmassstorage
         rdkcentral/entservices-usbdevice
@@ -293,10 +295,54 @@ jobs:
             echo "✅ All test suites passed"
           fi
 
-      # ── Step 2: Email the report (scheduled runs,push and manual runs only) ──
-      - name: Verify email configuration
+      # ── Step 2: Notify. GitHub emails everyone watching / @mentioned on the tracking issue ──
+      - name: Post report to tracking issue
         if: >-
           !cancelled() &&
+          (steps.collect.outcome == 'success' || steps.collect.outcome == 'failure') &&
+          (github.event_name == 'schedule' || github.event_name == 'push' ||
+          (github.event_name == 'workflow_dispatch' && inputs.send_email))
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          OVERALL: ${{ steps.collect.outputs.overall }}
+          # Repository variable (not secret), e.g. "@user1 @user2 @rdkcentral/my-team"
+          MENTIONS: ${{ vars.REPORT_MENTIONS }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          TITLE="Daily L1/L2 Status Report"
+
+          # Reuse the one open tracking issue; create it on the first run
+          ISSUE=$(gh issue list --state open --search "\"$TITLE\" in:title" --json number,title \
+            --jq "[.[] | select(.title == \"$TITLE\")][0].number // empty")
+          if [[ -z "$ISSUE" ]]; then
+            URL=$(gh issue create --title "$TITLE" \
+              --body "The morning status workflow posts each L1/L2 report here as a comment. Subscribe to this issue (or be @mentioned) to receive each report by email.")
+            ISSUE="${URL##*/}"
+          fi
+
+          if [[ "$OVERALL" == "success" ]]; then
+            HEADLINE="✅ All test suites passed"
+          else
+            HEADLINE="❌ One or more test suites FAILED"
+          fi
+
+          {
+            echo "# $HEADLINE"
+            [[ -n "$MENTIONS" ]] && echo "cc $MENTIONS"
+            echo ""
+            cat "$RUNNER_TEMP/status_report.md"
+            echo ""
+            echo "[View workflow run]($RUN_URL)"
+          } | head -c 60000 > "$RUNNER_TEMP/issue_comment.md"   # GitHub rejects comments over 65536 chars
+
+          gh issue comment "$ISSUE" --body-file "$RUNNER_TEMP/issue_comment.md"
+          echo "Posted report to issue #$ISSUE"
+
+      # ── Step 3: Optional SMTP email (only when SMTP secrets are configured) ──
+      - name: Verify email configuration
+        if: >-
+          !cancelled() && env.HAS_SMTP == 'true' &&
           (steps.collect.outcome == 'success' || steps.collect.outcome == 'failure') &&
           (github.event_name == 'schedule' || github.event_name == 'push' ||
           (github.event_name == 'workflow_dispatch' && inputs.send_email))
@@ -315,7 +361,7 @@ jobs:
 
       - name: Build HTML email report
         if: >-
-          !cancelled() &&
+          !cancelled() && env.HAS_SMTP == 'true' &&
           (steps.collect.outcome == 'success' || steps.collect.outcome == 'failure') &&
           (github.event_name == 'schedule' || github.event_name == 'push' ||
           (github.event_name == 'workflow_dispatch' && inputs.send_email))
@@ -431,7 +477,7 @@ jobs:
 
       - name: Email status report
         if: >-
-          !cancelled() &&
+          !cancelled() && env.HAS_SMTP == 'true' &&
           (steps.collect.outcome == 'success' || steps.collect.outcome == 'failure') &&
           (github.event_name == 'schedule' || github.event_name == 'push' ||
           (github.event_name == 'workflow_dispatch' && inputs.send_email))
