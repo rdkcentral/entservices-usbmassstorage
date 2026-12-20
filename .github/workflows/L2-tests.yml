@@ -570,6 +570,10 @@ jobs:
           cmake --build build/entservices-testframework -j8
           &&
           cmake --install build/entservices-testframework
+      - name: Debug disks before the files setup
+        run: |
+          echo "runner: $RUNNER_NAME"; cat /proc/partitions; lsblk
+
 
       - name: Set up files
         run: >
@@ -696,6 +700,10 @@ jobs:
             exec setpriv --reuid="$SUDO_UID" --regid="$SUDO_GID" --init-groups env "$@"
           ' bash "$fixture" "PATH=$PATH" "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" "$@"
           EOF
+
+      - name: Debug disks after the files setup
+        run: |
+          echo "runner: $RUNNER_NAME"; cat /proc/partitions; lsblk
 
       - name: Run unit tests without valgrind
         run: >
