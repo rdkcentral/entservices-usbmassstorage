@@ -669,9 +669,21 @@ jobs:
           export PATH="$GITHUB_WORKSPACE/install/usr/bin:${PATH}"
           $GITHUB_WORKSPACE/entservices-testframework/Tests/L2Tests/pact/install-verifier-cli.sh
 
-      - name: Prepare isolated L2 partition table
+      - name: Prepare L2 partition wrapper
         run: |
-          cat > "$RUNNER_TEMP/l2-partitions" <<'EOF'
+          cat > "$RUNNER_TEMP/run-l2-with-partitions" <<'SCRIPT'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          has_sda="$(awk '$4 == "sda" { found = 1 } END { print found + 0 }' /proc/partitions)"
+          if [ "$has_sda" = "1" ]; then
+            echo "Using existing /proc/partitions containing sda:"
+            cat /proc/partitions
+            exec "$@"
+          fi
+
+          echo "No sda in /proc/partitions; using an isolated L2 partition table."
+          fixture="$(dirname "$0")/l2-partitions"
+          cat > "$fixture" <<'EOF'
           major minor  #blocks  name
 
              8        0    1048576 sda
@@ -681,10 +693,6 @@ jobs:
              8       17     524288 sdb1
              8       18     523264 sdb2
           EOF
-          cat > "$RUNNER_TEMP/run-l2-with-partitions" <<'EOF'
-          #!/usr/bin/env bash
-          set -euo pipefail
-          fixture="$(dirname "$0")/l2-partitions"
           # Only this namespace and its descendants see the fixture.
           exec sudo -A --preserve-env unshare --mount --propagation private bash -euc '
             mount --bind "$1" /proc/partitions
@@ -695,7 +703,7 @@ jobs:
             shift
             exec setpriv --reuid="$SUDO_UID" --regid="$SUDO_GID" --init-groups env "$@"
           ' bash "$fixture" "PATH=$PATH" "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" "$@"
-          EOF
+          SCRIPT
 
       - name: Run unit tests without valgrind
         run: >
@@ -761,4 +769,3 @@ jobs:
             rdkL2TestResultsWithoutValgrind.json
             rdkL2TestResultsWithValgrind.json
           if-no-files-found: warn
-          
