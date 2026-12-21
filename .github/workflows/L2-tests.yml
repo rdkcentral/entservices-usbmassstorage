@@ -570,6 +570,10 @@ jobs:
           cmake --build build/entservices-testframework -j8
           &&
           cmake --install build/entservices-testframework
+                cmake --install build/entservices-testframework
+      - name: Debug disks before the files setup
+        run: |
+          echo "runner: $RUNNER_NAME"; cat /proc/partitions; lsblk
 
       - name: Set up files
         run: >
@@ -668,6 +672,11 @@ jobs:
         run: |
           export PATH="$GITHUB_WORKSPACE/install/usr/bin:${PATH}"
           $GITHUB_WORKSPACE/entservices-testframework/Tests/L2Tests/pact/install-verifier-cli.sh
+          cmake --install build/entservices-testframework
+
+      - name: Debug disks before the files setup
+        run: |
+          echo "runner: $RUNNER_NAME"; cat /proc/partitions; lsblk
 
       - name: Prepare L2 partition wrapper
         run: |
