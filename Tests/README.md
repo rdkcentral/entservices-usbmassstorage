@@ -30,6 +30,9 @@ example: curl -SL https://raw.githubusercontent.com/nektos/act/master/install.sh
 5. Run L1, L2, L2-oop test
 example: ./bin/act -W .github/workflows/tests-trigger.yml -s GITHUB_TOKEN=<your access token>
 
+NOTE: If the container's /proc/partitions has no "sda" entry, the L1/L2 partition wrapper needs mount namespaces and fails with an explicit error otherwise. In that case add the capability to act:
+example: ./bin/act -W .github/workflows/tests-trigger.yml --container-cap-add SYS_ADMIN -s GITHUB_TOKEN=<your access token>
+
 NOTE: By default test-trigger.yml will trigger all tests(L1, L2 and etc) parallely, if you want any one test alone to be triggered/verified then remove the other trigger rules from the tests-trigger.yml
 ```
 # testframework Repo Handling
