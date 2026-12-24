@@ -763,7 +763,7 @@ jobs:
         if: ${{ !env.ACT }}
         uses: actions/upload-artifact@v4
         with:
-          name: artifacts-L2-entservices-usbmassstorage
+          name: artifacts-L2-usbmassstorage
           path: |
             coverage/
             valgrind_log
