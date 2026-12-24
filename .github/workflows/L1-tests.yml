@@ -669,12 +669,48 @@ jobs:
           &&
           ls -l /dev/disk/by-id/usb-JetFlash_Transcend_16GB_UEUIRCXT-0
 
+      - name: Prepare L1 partition wrapper
+        run: |
+          cat > "$RUNNER_TEMP/run-l1-with-partitions" <<'SCRIPT'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          has_sda="$(awk '$4 == "sda" { found = 1 } END { print found + 0 }' /proc/partitions)"
+          if [ "$has_sda" = "1" ]; then
+            echo "Using existing /proc/partitions containing sda:"
+            cat /proc/partitions
+            exec "$@"
+          fi
+
+          echo "No sda in /proc/partitions; using an isolated L1 partition table."
+          fixture="$(dirname "$0")/l1-partitions"
+          cat > "$fixture" <<'EOF'
+          major minor  #blocks  name
+
+             8        0    1048576 sda
+             8        1     524288 sda1
+             8        2     523264 sda2
+             8       16    1048576 sdb
+             8       17     524288 sdb1
+             8       18     523264 sdb2
+          EOF
+          # Only this namespace and its descendants see the fixture.
+          exec sudo -A --preserve-env unshare --mount --propagation private bash -euc '
+            mount --bind "$1" /proc/partitions
+            mount -o remount,bind,ro /proc/partitions
+            cmp "$1" /proc/partitions
+            echo "L1 partition table:"
+            cat /proc/partitions
+            shift
+            exec setpriv --reuid="$SUDO_UID" --regid="$SUDO_GID" --init-groups env "$@"
+          ' bash "$fixture" "PATH=$PATH" "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" "$@"
+          SCRIPT
+
       - name: Run unit tests without valgrind
         run: >
           PATH=$GITHUB_WORKSPACE/install/usr/bin:${PATH}
           LD_LIBRARY_PATH=$GITHUB_WORKSPACE/install/usr/lib:$GITHUB_WORKSPACE/install/usr/lib/wpeframework/plugins:${LD_LIBRARY_PATH}
           GTEST_OUTPUT="json:$(pwd)/rdkL1TestResults.json"
-          RdkServicesL1Test &&
+          bash "$RUNNER_TEMP/run-l1-with-partitions" RdkServicesL1Test &&
           cp -rf $(pwd)/rdkL1TestResults.json $GITHUB_WORKSPACE/rdkL1TestResultsWithoutValgrind.json &&
           rm -rf $(pwd)/rdkL1TestResults.json
 
@@ -684,7 +720,7 @@ jobs:
           PATH=$GITHUB_WORKSPACE/install/usr/bin:${PATH}
           LD_LIBRARY_PATH=$GITHUB_WORKSPACE/install/usr/lib:$GITHUB_WORKSPACE/install/usr/lib/wpeframework/plugins:${LD_LIBRARY_PATH}
           GTEST_OUTPUT="json:$(pwd)/rdkL1TestResults.json"
-          valgrind
+          bash "$RUNNER_TEMP/run-l1-with-partitions" valgrind
           --tool=memcheck
           --log-file=valgrind_log
           --leak-check=yes

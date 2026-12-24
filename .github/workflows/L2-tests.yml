@@ -696,11 +696,48 @@ jobs:
           export PATH="$GITHUB_WORKSPACE/install/usr/bin:${PATH}"
           $GITHUB_WORKSPACE/entservices-testframework/Tests/L2Tests/pact/install-verifier-cli.sh
 
+      - name: Prepare L2 partition wrapper
+        run: |
+          cat > "$RUNNER_TEMP/run-l2-with-partitions" <<'SCRIPT'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          has_sda="$(awk '$4 == "sda" { found = 1 } END { print found + 0 }' /proc/partitions)"
+          if [ "$has_sda" = "1" ]; then
+            echo "Using existing /proc/partitions containing sda:"
+            cat /proc/partitions
+            exec "$@"
+          fi
+
+          echo "No sda in /proc/partitions; using an isolated L2 partition table."
+          fixture="$(dirname "$0")/l2-partitions"
+          cat > "$fixture" <<'EOF'
+          major minor  #blocks  name
+
+             8        0    1048576 sda
+             8        1     524288 sda1
+             8        2     523264 sda2
+             8       16    1048576 sdb
+             8       17     524288 sdb1
+             8       18     523264 sdb2
+          EOF
+          # Only this namespace and its descendants see the fixture.
+          exec sudo -A --preserve-env unshare --mount --propagation private bash -euc '
+            mount --bind "$1" /proc/partitions
+            mount -o remount,bind,ro /proc/partitions
+            cmp "$1" /proc/partitions
+            echo "L2 partition table:"
+            cat /proc/partitions
+            shift
+            exec setpriv --reuid="$SUDO_UID" --regid="$SUDO_GID" --init-groups env "$@"
+          ' bash "$fixture" "PATH=$PATH" "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" "$@"
+          SCRIPT
+
+
       - name: Run unit tests without valgrind
         run: >
           PATH=$GITHUB_WORKSPACE/install/usr/bin:${PATH}
           LD_LIBRARY_PATH=$GITHUB_WORKSPACE/install/usr/lib:$GITHUB_WORKSPACE/install/usr/lib/wpeframework/plugins:${LD_LIBRARY_PATH}
-          RdkServicesL2Test &&
+          bash "$RUNNER_TEMP/run-l2-with-partitions" RdkServicesL2Test &&
           cp -rf $(pwd)/rdkL2TestResults.json $GITHUB_WORKSPACE/rdkL2TestResultsWithoutValgrind.json &&
           rm -rf $(pwd)/rdkL2TestResults.json
 
@@ -709,7 +746,7 @@ jobs:
         run: >
           PATH=$GITHUB_WORKSPACE/install/usr/bin:${PATH}
           LD_LIBRARY_PATH=$GITHUB_WORKSPACE/install/usr/lib:$GITHUB_WORKSPACE/install/usr/lib/wpeframework/plugins:${LD_LIBRARY_PATH}
-          valgrind
+          bash "$RUNNER_TEMP/run-l2-with-partitions" valgrind
           --tool=memcheck
           --log-file=valgrind_log
           --leak-check=yes
@@ -760,3 +797,4 @@ jobs:
             rdkL2TestResultsWithoutValgrind.json
             rdkL2TestResultsWithValgrind.json
           if-no-files-found: warn
+          
